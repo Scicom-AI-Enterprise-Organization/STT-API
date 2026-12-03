@@ -395,7 +395,9 @@ compute on this CPU. With `RemoteIsolator` it is mostly the wait for the server'
 own step time and RTF (`vi.server_mp --metrics-port`).
 
 A job process killed before its calls closed leaves them in the gauges until the
-worker restarts: LiveKit does not tell `prometheus_client` its job processes died.
+worker restarts on LiveKit 1.8.0, which does not tell `prometheus_client` its job
+processes died. 1.8.12 does (`multiprocess.mark_process_dead` when a job process
+exits), and the gauges drop them then.
 
 Each frame costs one histogram observation and two counter increments. The metrics are
 no-ops if `prometheus_client` is not installed.

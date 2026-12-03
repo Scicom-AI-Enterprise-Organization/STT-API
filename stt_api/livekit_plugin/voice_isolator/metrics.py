@@ -23,9 +23,10 @@ not the GPU's work: the server's own step time is the server's to report.
 A call whose connection is lost stays in `active_calls` and leaves
 `open_connections`: the difference is the calls going out unfiltered.
 
-The gauges are `livesum` in multiprocess mode. LiveKit never calls
+The gauges are `livesum` in multiprocess mode. LiveKit 1.8.0 never calls
 `multiprocess.mark_process_dead`, so a job process killed before its calls closed
-leaves them counted until the worker restarts (LiveKit's own job gauge has the same gap).
+leaves them counted until the worker restarts. 1.8.12 calls it when a job process
+exits.
 
 Without prometheus_client every metric is a no-op.
 """
