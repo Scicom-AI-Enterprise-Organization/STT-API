@@ -47,6 +47,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import numpy as np
 
+from . import metrics
 from .onnx_stream import OnnxStream, load_model, parse_gate
 
 __all__ = ["Backend", "LocalIsolator", "RemoteIsolator", "Stream"]
@@ -109,6 +110,7 @@ class LocalIsolator:
     """
 
     REPO = "Scicom-intl/voice-isolator-cpu"
+    kind = "local"  # the metrics' backend label
 
     def __init__(
         self,
@@ -249,6 +251,8 @@ class RemoteIsolator:
     enrollment, its last 10 s) went with the connection.
     """
 
+    kind = "remote"  # the metrics' backend label
+
     def __init__(
         self,
         url: str | None = None,
@@ -303,6 +307,7 @@ class _RemoteStream:
         )  # audio came back, or the connection went
         self._down = False
         self._closed = False
+        self._counted = False  # in metrics.OPEN_CONNECTIONS
         # the server's VAD of the audio it sends (`RemoteIsolator(vad=True)`): what it
         # said it would send, p(speech) of the last VAD_RING windows, how many it has
         # sent, and who to tell when more come or the connection goes
@@ -317,6 +322,7 @@ class _RemoteStream:
             fut.result(timeout)
         except Exception as exc:  # noqa: BLE001 - surfaced as one clear error
             fut.cancel()
+            metrics.CONNECT_FAILURES.inc()
             raise ConnectionError(
                 f"voice isolator server at {url} is unusable: {exc!r}"
             ) from exc
@@ -336,6 +342,9 @@ class _RemoteStream:
             pcm = base64.b64encode(_to_pcm16(enrollment)).decode("ascii")
             await self._ws.send_str(json.dumps({"enroll": pcm}))
         self._q: asyncio.Queue[bytes | None] = asyncio.Queue()
+        with self._lock:
+            self._counted = True
+        metrics.OPEN_CONNECTIONS.inc()
         self._tasks = [
             asyncio.ensure_future(self._send()),
             asyncio.ensure_future(self._recv()),
@@ -406,8 +415,17 @@ class _RemoteStream:
         if cb in self._vad_listeners:
             self._vad_listeners.remove(cb)
 
+    def _uncount(self) -> None:
+        """Out of metrics.OPEN_CONNECTIONS, once: lost (I/O thread) or closed."""
+        with self._lock:
+            counted, self._counted = self._counted, False
+        if counted:
+            metrics.OPEN_CONNECTIONS.dec()
+
     def _fail(self, exc: BaseException) -> None:
+        self._uncount()
         if not self._down and not self._closed:
+            metrics.CONNECTIONS_LOST.inc()
             logger.warning(
                 "voice isolator server at %s lost mid-call (%r): passing the caller's "
                 "audio through untouched for the rest of this call",
@@ -443,6 +461,7 @@ class _RemoteStream:
         if self._closed:
             return
         self._closed = True
+        self._uncount()
 
         async def _close() -> None:
             self._q.put_nowait(None)

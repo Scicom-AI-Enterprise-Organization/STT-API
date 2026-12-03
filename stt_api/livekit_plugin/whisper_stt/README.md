@@ -27,7 +27,7 @@ stt = DropBlankSTT(openai.STT())     # same defect lives in that plugin
 
 ## Versions
 
-Verified against **livekit-agents 1.3.11** (what `ucc_tm-voice-assist` pins) and
+Verified against **livekit-agents 1.3.11** (what the voice-assist agent pins) and
 **1.8.2**. The plugin's own test suite passes on both. The defect and every
 mechanism below are present in both; only the line numbers and the
 `min_words` spelling differ.

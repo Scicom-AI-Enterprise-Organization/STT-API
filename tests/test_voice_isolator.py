@@ -745,3 +745,68 @@ class TestRemote:
         y = run(VoiceIsolator(backend=RemoteIsolator(url)), x, ms=20, pause=0.01)
         last = slice(len(y) - 3200, len(y))
         assert np.abs(y[last] - x[last]).max() <= LSB
+
+
+class TestMetrics:
+    """The Prometheus metrics (metrics.py), read off the default registry."""
+
+    @pytest.fixture(autouse=True)
+    def _prometheus(self):
+        pytest.importorskip("prometheus_client")
+
+    def test_local_counts_the_call_and_its_audio(self, local):
+        audio = metric("voice_isolator_audio_seconds_total", {"backend": "local"})
+        frames_seen = metric("voice_isolator_rtf_count", {"backend": "local"})
+        calls = metric("voice_isolator_active_calls", {"backend": "local"})
+        vi = VoiceIsolator(backend=local)
+        assert metric("voice_isolator_active_calls", {"backend": "local"}) == calls + 1
+        run(vi, speechlike(1.0, seed=30), ms=50)  # closes
+        assert metric("voice_isolator_active_calls", {"backend": "local"}) == calls
+        vi._close()  # a second close does not count the call out twice
+        assert metric("voice_isolator_active_calls", {"backend": "local"}) == calls
+        assert metric(
+            "voice_isolator_audio_seconds_total", {"backend": "local"}
+        ) == pytest.approx(audio + 1.0)
+        assert (
+            metric("voice_isolator_rtf_count", {"backend": "local"}) == frames_seen + 20
+        )
+        assert metric("voice_isolator_process_seconds_total", {"backend": "local"}) > 0
+
+    def test_remote_counts_open_connections(self, halving_server):
+        url, _ = halving_server
+        open_ = metric("voice_isolator_open_connections", {})
+        vi = VoiceIsolator(backend=RemoteIsolator(url))
+        assert metric("voice_isolator_open_connections", {}) == open_ + 1
+        assert metric("voice_isolator_active_calls", {"backend": "remote"}) >= 1
+        run(vi, speechlike(0.5, seed=31), ms=20)
+        assert metric("voice_isolator_open_connections", {}) == open_
+
+    def test_a_lost_connection_leaves_the_gauge_and_is_counted(self, halving_server):
+        url, state = halving_server
+        state["close_after"] = 5
+        open_ = metric("voice_isolator_open_connections", {})
+        lost = metric("voice_isolator_connections_lost_total", {})
+        vi = VoiceIsolator(backend=RemoteIsolator(url))
+        run(vi, speechlike(1.0, seed=32), ms=20, pause=0.01, close=False)
+        # the call is still open, going out unfiltered, but its connection is gone
+        assert metric("voice_isolator_open_connections", {}) == open_
+        assert metric("voice_isolator_connections_lost_total", {}) == lost + 1
+        vi._close()
+        assert metric("voice_isolator_open_connections", {}) == open_
+        assert metric("voice_isolator_connections_lost_total", {}) == lost + 1
+
+    def test_a_failed_connect_is_counted(self):
+        failed = metric("voice_isolator_connect_failures_total", {})
+        open_ = metric("voice_isolator_open_connections", {})
+        with pytest.raises(ConnectionError):
+            VoiceIsolator(
+                backend=RemoteIsolator("ws://127.0.0.1:9", connect_timeout=2.0)
+            )
+        assert metric("voice_isolator_connect_failures_total", {}) == failed + 1
+        assert metric("voice_isolator_open_connections", {}) == open_
+
+
+def metric(name: str, labels: dict) -> float:
+    from prometheus_client import REGISTRY
+
+    return REGISTRY.get_sample_value(name, labels) or 0.0

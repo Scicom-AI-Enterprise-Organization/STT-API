@@ -32,11 +32,13 @@ output is the same whatever the frame size.
 from __future__ import annotations
 
 import logging
+import time
 
 import numpy as np
 from livekit import rtc
 from livekit.rtc.audio_resampler import AudioResamplerQuality
 
+from . import metrics
 from .backends import Backend, LocalIsolator
 from .onnx_stream import SAMPLE_RATE
 
@@ -106,6 +108,14 @@ class VoiceIsolator(rtc.FrameProcessor[rtc.AudioFrame]):
         self._enabled = enabled
         self._backend = backend if backend is not None else LocalIsolator()
         self._stream = self._backend.open()
+        # Prometheus (metrics.py): the children looked up once, not per frame
+        kind = getattr(self._backend, "kind", type(self._backend).__name__)
+        self._m_rtf = metrics.RTF.labels(kind)
+        self._m_proc = metrics.PROCESS_SECONDS.labels(kind)
+        self._m_audio = metrics.AUDIO_SECONDS.labels(kind)
+        self._m_calls = metrics.ACTIVE_CALLS.labels(kind)
+        self._m_calls.inc()
+        self._m_open = True
         if wait_ms is None:
             wait_ms = getattr(self._backend, "wait_ms", 0.0)
         self._wait_s = wait_ms / 1000.0 if hasattr(self._stream, "wait") else 0.0
@@ -185,6 +195,17 @@ class VoiceIsolator(rtc.FrameProcessor[rtc.AudioFrame]):
         return getattr(self._stream, "enrolled_at", None)
 
     def _process(self, frame: rtc.AudioFrame) -> rtc.AudioFrame:
+        t0 = time.perf_counter()
+        out = self._isolate(frame)
+        dur = frame.samples_per_channel / frame.sample_rate
+        if out is not frame and dur > 0:  # mono: isolated, not passed through
+            took = time.perf_counter() - t0
+            self._m_rtf.observe(took / dur)
+            self._m_proc.inc(took)
+            self._m_audio.inc(dur)
+        return out
+
+    def _isolate(self, frame: rtc.AudioFrame) -> rtc.AudioFrame:
         n, ch, rate = frame.samples_per_channel, frame.num_channels, frame.sample_rate
         if ch != 1:
             if not self._warned_channels:
@@ -328,6 +349,9 @@ class VoiceIsolator(rtc.FrameProcessor[rtc.AudioFrame]):
         self._waits = []
 
     def _close(self) -> None:
+        if self._m_open:
+            self._m_open = False
+            self._m_calls.dec()
         self._stream.close()
         self._out, self._hist = np.zeros(0, np.float32), np.zeros(0, np.float32)
         self._down = self._up = None

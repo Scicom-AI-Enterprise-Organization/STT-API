@@ -348,11 +348,57 @@ at the 99th percentile, 4 % of the tick's period, and its processes' CPU by roug
 0.2 % of a core per call (read from whole seconds of CPU time, so coarse). Scoring behind every step of a tick instead
 of once behind the last cost 5.2 ms a tick; do not move it back.
 
-Not deployed: the tm-h20 isolator job does not run `--vad`, and nothing has been
+Not deployed: the Slurm isolator job does not run `--vad`, and nothing has been
 tested through the gateway (the scores are WebSocket text messages beside the binary
 audio, and the request is `?vad=1` on the URL). It needs livekit-rtc frames with
 `userdata` (livekit-agents 1.8.x's have them); without, the plugin warns once and the VAD scores
 locally.
+
+## Prometheus metrics
+
+The plugin records Prometheus metrics on `prometheus_client`'s default registry
+(`metrics.py`). livekit-agents already depends on `prometheus_client` and serves that
+registry:
+
+```python
+WorkerOptions(..., prometheus_port=9100, prometheus_multiproc_dir="/tmp/lk-prom")
+```
+
+Set both. Calls run in job processes, and the worker's `/metrics` sees them only in
+multiprocess mode (`prometheus_multiproc_dir` or `PROMETHEUS_MULTIPROC_DIR`).
+
+| metric | type | what it is |
+|---|---|---|
+| `voice_isolator_rtf{backend}` | histogram | per frame: time `_process` held the audio loop over the frame's duration |
+| `voice_isolator_process_seconds_total{backend}` | counter | time `_process` held the audio loop |
+| `voice_isolator_audio_seconds_total{backend}` | counter | audio the filter was handed |
+| `voice_isolator_active_calls{backend}` | gauge | `VoiceIsolator`s open |
+| `voice_isolator_open_connections` | gauge | WebSockets open to the GPU server |
+| `voice_isolator_connections_lost_total` | counter | connections lost mid-call |
+| `voice_isolator_connect_failures_total` | counter | connections that never opened |
+
+`backend` is `local` or `remote`. Useful queries:
+
+```promql
+# RTF over all calls, per backend
+sum by (backend) (rate(voice_isolator_process_seconds_total[5m]))
+  / sum by (backend) (rate(voice_isolator_audio_seconds_total[5m]))
+# p99 per frame
+histogram_quantile(0.99, sum by (le, backend) (rate(voice_isolator_rtf_bucket[5m])))
+# calls going out unfiltered because their connection was lost
+sum(voice_isolator_active_calls{backend="remote"}) - sum(voice_isolator_open_connections)
+```
+
+What the RTF means depends on the backend. With `LocalIsolator` it is the model's
+compute on this CPU. With `RemoteIsolator` it is mostly the wait for the server's reply
+(up to `wait_ms`, never more than 60% of a frame), not GPU work. The server reports its
+own step time and RTF (`vi.server_mp --metrics-port`).
+
+A job process killed before its calls closed leaves them in the gauges until the
+worker restarts: LiveKit does not tell `prometheus_client` its job processes died.
+
+Each frame costs one histogram observation and two counter increments. The metrics are
+no-ops if `prometheus_client` is not installed.
 
 ## Streaming benchmark
 

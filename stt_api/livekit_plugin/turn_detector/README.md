@@ -58,11 +58,10 @@ Override the model with `TURN_DETECTOR_MODEL`, and the GPU slice with
 `GPU_MEM_UTIL` (default `0.10` — a 1.7B model in bf16 is ~3.5 GB, so it is meant
 to share a card).
 
-### Slurm (tm-h20)
+### Slurm
 
-A working job lives at
-`ucc_slurm-ui-job/jobs/tm-h20/Malaysian-Turn-Detector-Qwen3-1.7B.yaml`. The part
-that matters:
+A working job lives in the Slurm jobs repository as
+`Malaysian-Turn-Detector-Qwen3-1.7B.yaml`. The part that matters:
 
 ```bash
 export CUDA_DEVICE_ORDER=PCI_BUS_ID

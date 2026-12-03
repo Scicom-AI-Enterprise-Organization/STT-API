@@ -22,7 +22,7 @@ pip install "silero-vad==6.2.1" --no-deps   # 6.1 for livekit-agents 1.2 / 1.3
 CUDA_VISIBLE_DEVICES=0 python -m stt_api.livekit_plugin.remote_silero.server --port 8766
 ```
 
-## Deployed (tm-h20)
+## Deployed (Slurm)
 
 ```python
 RemoteSileroVAD.load(
@@ -31,9 +31,9 @@ RemoteSileroVAD.load(
 )
 ```
 
-Slurm job `silero-vad-1021` on 1021 GPU 1 (`ucc_slurm-ui-job` `jobs/tm-h20/silero-vad-1021.yaml`), silero-vad
-6.2.1 weights, the ones livekit-agents 1.8.x bundles (`ucc_tm-voice-agent`), two workers. A livekit-agents 1.3
-agent (`ucc_tm-voice-assist`) bundles 6.0 / 6.1 and needs its own instance (`SILERO_VAD_VERSION=6.1`, another
+Slurm job `silero-vad-1021` on 1021 GPU 1 (`silero-vad-1021.yaml` in the Slurm jobs repository), silero-vad
+6.2.1 weights, the ones livekit-agents 1.8.x bundles (the voice agent), two workers. A livekit-agents 1.3
+agent (the voice-assist agent) bundles 6.0 / 6.1 and needs its own instance (`SILERO_VAD_VERSION=6.1`, another
 port); against this one its turns would differ from its local silero.
 
 The gateway proxy `silero-vad` reaches it through the `h20-tunnel-silero-vad` tunnel (ai-foundry-poc), which
@@ -63,7 +63,7 @@ SILERO_VAD_API_KEY=...   # the key the server was started with, not an AI Foundr
 
 That route was not measured: nothing here can run a pod in that cluster. Measure it from an agent pod before
 switching, with the command under "Is the server doing the work". Two things to settle first. The Service is
-plain `ws://`: the caller's audio crosses the cluster unencrypted up to the tunnel pod, and `ucc_tm-voice-agent`
+plain `ws://`: the caller's audio crosses the cluster unencrypted up to the tunnel pod, and the voice agent
 refuses a `ws://` URL for its isolator for that reason. And the gateway's per-key accounting no longer sees the
 traffic.
 
